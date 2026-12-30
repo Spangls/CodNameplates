@@ -80,6 +80,7 @@ namespace CodNameplates
         internal bool HitInnerCone;
         internal bool HitOuterCore;
         internal bool HitLongRangeAds;
+        internal bool HasVisibleLos;
         internal float CoreVisibleTime;
         internal float InnerVisibleTime;
         internal float LongRangeVisibleTime;
@@ -119,6 +120,7 @@ namespace CodNameplates
             HitInnerCone = false;
             HitOuterCore = false;
             HitLongRangeAds = false;
+            HasVisibleLos = false;
 
             if (Player == null || Player.Transform == null)
                 return;
@@ -130,74 +132,47 @@ namespace CodNameplates
             float centerDist = Mathf.Sqrt(centerDistSq);
             LastDistance = centerDist;
 
-            bool canLongRange = p.IsAiming && p.LongRangeEnabled;
-            float hardMaxDist = canLongRange ? Mathf.Max(p.PrimaryMaxDist, p.LongRangeMaxDist) : p.PrimaryMaxDist;
-            if (centerDist > hardMaxDist + 2.5f)
-                return;
-
             float centerZ = Vector3.Dot(toCenter, p.CamFwd);
             if (centerZ < -2.5f)
                 return;
 
-            // Generous lateral prefilter to avoid bone iteration/raycasts for distant off-axis bots
-            if (centerZ > 0.05f)
+            bool canLongRange = p.IsAiming && p.LongRangeEnabled;
+            float hardMaxDist = canLongRange ? Mathf.Max(p.PrimaryMaxDist, p.LongRangeMaxDist) : p.PrimaryMaxDist;
+            bool withinDetectionBounds = centerDist <= hardMaxDist + 2.5f;
+
+            // Generous lateral prefilter to avoid cone bone iteration/raycasts for distant off-axis bots
+            if (withinDetectionBounds && centerZ > 0.05f)
             {
                 float centerPerpSq = Mathf.Max(0f, centerDistSq - centerZ * centerZ);
                 if (centerDist > p.PrimaryMaxDist + 2.5f)
                 {
                     if (!canLongRange)
-                        return;
-
-                    float lrAllowed = AllowedRadius(centerZ, false, p.LongRangeTanHalf, p.LongRangeMaxRadius) + 2.5f;
-                    if (centerPerpSq > lrAllowed * lrAllowed)
-                        return;
+                    {
+                        withinDetectionBounds = false;
+                    }
+                    else
+                    {
+                        float lrAllowed = AllowedRadius(centerZ, false, p.LongRangeTanHalf, p.LongRangeMaxRadius) + 2.5f;
+                        if (centerPerpSq > lrAllowed * lrAllowed)
+                            withinDetectionBounds = false;
+                    }
                 }
                 else if (!(p.OuterPureCylinder && p.OuterMaxRadius <= 0f))
                 {
                     float outerAllowed = AllowedRadius(centerZ, p.OuterPureCylinder, p.OuterTanHalf, p.OuterMaxRadius) + 2.5f;
                     if (centerPerpSq > outerAllowed * outerAllowed)
-                        return;
+                        withinDetectionBounds = false;
                 }
             }
 
-            // Path A: Standard primary range (Hipfire or ADS)
-            if (centerDist <= p.PrimaryMaxDist + 2.5f)
+            if (withinDetectionBounds)
             {
-                for (int i = 0; i < _coreBones.Length; i++)
+                // Path A: Standard primary range (Hipfire or ADS)
+                if (centerDist <= p.PrimaryMaxDist + 2.5f)
                 {
-                    Transform bone = _coreBones[i];
-                    if (bone == null)
-                        continue;
-
-                    Vector3 pos = bone.position;
-                    Vector3 dir = pos - p.EyePos;
-                    float distSq = dir.sqrMagnitude;
-                    if (distSq > p.PrimaryMaxDist * p.PrimaryMaxDist || distSq < 0.0025f)
-                        continue;
-
-                    float z = Vector3.Dot(dir, p.CamFwd);
-                    if (!IsInsideConeOrCylinder(distSq, z, p.OuterPureCylinder, p.OuterTanHalf, p.OuterMaxRadius))
-                        continue;
-
-                    if (!HasLineOfSight(p.EyePos, pos, p.LosMask))
-                        continue;
-
-                    HitOuterCore = true;
-                    if (IsInsideConeOrCylinder(distSq, z, p.InnerPureCylinder, p.InnerTanHalf, p.InnerMaxRadius))
+                    for (int i = 0; i < _coreBones.Length; i++)
                     {
-                        HitInnerCone = true;
-                        return;
-                    }
-
-                    if (IsRevealed)
-                        return;
-                }
-
-                if (!HitInnerCone)
-                {
-                    for (int i = 0; i < _limbBones.Length; i++)
-                    {
-                        Transform bone = _limbBones[i];
+                        Transform bone = _coreBones[i];
                         if (bone == null)
                             continue;
 
@@ -208,27 +183,66 @@ namespace CodNameplates
                             continue;
 
                         float z = Vector3.Dot(dir, p.CamFwd);
-                        if (!IsInsideConeOrCylinder(distSq, z, p.InnerPureCylinder, p.InnerTanHalf, p.InnerMaxRadius))
+                        if (!IsInsideConeOrCylinder(distSq, z, p.OuterPureCylinder, p.OuterTanHalf, p.OuterMaxRadius))
                             continue;
 
                         if (!HasLineOfSight(p.EyePos, pos, p.LosMask))
                             continue;
 
-                        HitInnerCone = true;
-                        return;
+                        HasVisibleLos = true;
+                        HitOuterCore = true;
+                        if (IsInsideConeOrCylinder(distSq, z, p.InnerPureCylinder, p.InnerTanHalf, p.InnerMaxRadius))
+                        {
+                            HitInnerCone = true;
+                            return;
+                        }
+
+                        if (IsRevealed)
+                            return;
+                    }
+
+                    if (!HitInnerCone)
+                    {
+                        for (int i = 0; i < _limbBones.Length; i++)
+                        {
+                            Transform bone = _limbBones[i];
+                            if (bone == null)
+                                continue;
+
+                            Vector3 pos = bone.position;
+                            Vector3 dir = pos - p.EyePos;
+                            float distSq = dir.sqrMagnitude;
+                            if (distSq > p.PrimaryMaxDist * p.PrimaryMaxDist || distSq < 0.0025f)
+                                continue;
+
+                            float z = Vector3.Dot(dir, p.CamFwd);
+                            if (!IsInsideConeOrCylinder(distSq, z, p.InnerPureCylinder, p.InnerTanHalf, p.InnerMaxRadius))
+                                continue;
+
+                            if (!HasLineOfSight(p.EyePos, pos, p.LosMask))
+                                continue;
+
+                            HasVisibleLos = true;
+                            HitInnerCone = true;
+                            return;
+                        }
+                    }
+                }
+
+                // Path B: Long-range sniper ADS direct-aim narrow cone/cylinder
+                if (canLongRange && !HitInnerCone && !HitOuterCore && centerDist <= p.LongRangeMaxDist + 2.5f)
+                {
+                    float maxDistSq = p.LongRangeMaxDist * p.LongRangeMaxDist;
+                    if (CheckLongRangeBones(_coreBones, p, maxDistSq) || CheckLongRangeBones(_limbBones, p, maxDistSq))
+                    {
+                        HasVisibleLos = true;
+                        HitLongRangeAds = true;
                     }
                 }
             }
 
-            // Path B: Long-range sniper ADS direct-aim narrow cone/cylinder
-            if (canLongRange && !HitInnerCone && !HitOuterCore && centerDist <= p.LongRangeMaxDist + 2.5f)
-            {
-                float maxDistSq = p.LongRangeMaxDist * p.LongRangeMaxDist;
-                if (CheckLongRangeBones(_coreBones, p, maxDistSq) || CheckLongRangeBones(_limbBones, p, maxDistSq))
-                {
-                    HitLongRangeAds = true;
-                }
-            }
+            if (IsRevealed && !HasVisibleLos && !Plugin.TrackBehindCoverDuringFade.Value && centerZ > -0.5f)
+                HasVisibleLos = CheckAnyVisibleBone(in p);
         }
 
         internal void TickState(float dt, float now)
@@ -280,6 +294,9 @@ namespace CodNameplates
             }
             else if (IsRevealed)
             {
+                if (HasVisibleLos || Plugin.TrackBehindCoverDuringFade.Value)
+                    LastAnchorWorldPos = ComputeAnchorWorldPos(Plugin.VerticalOffsetMeters.Value);
+
                 float fadeOut = Plugin.FadeOutDuration.Value;
                 if (fadeOut <= 0.001f)
                 {
@@ -331,6 +348,7 @@ namespace CodNameplates
             HitInnerCone = false;
             HitOuterCore = false;
             HitLongRangeAds = false;
+            HasVisibleLos = false;
             CoreVisibleTime = 0f;
             InnerVisibleTime = 0f;
             LongRangeVisibleTime = 0f;
@@ -386,6 +404,36 @@ namespace CodNameplates
                 return Player.Transform.position + Vector3.up * (1.7f + verticalOffset);
 
             return LastAnchorWorldPos;
+        }
+
+        private bool CheckAnyVisibleBone(in DetectionParams p)
+        {
+            if (_headBone != null && HasForwardLos(_headBone.position, p.EyePos, p.CamFwd, p.LosMask))
+                return true;
+
+            for (int i = 0; i < _coreBones.Length; i++)
+            {
+                Transform bone = _coreBones[i];
+                if (bone != null && bone != _headBone && HasForwardLos(bone.position, p.EyePos, p.CamFwd, p.LosMask))
+                    return true;
+            }
+
+            for (int i = 0; i < _limbBones.Length; i++)
+            {
+                Transform bone = _limbBones[i];
+                if (bone != null && HasForwardLos(bone.position, p.EyePos, p.CamFwd, p.LosMask))
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static bool HasForwardLos(Vector3 targetPos, Vector3 eyePos, Vector3 camFwd, int losMask)
+        {
+            Vector3 dir = targetPos - eyePos;
+            return dir.sqrMagnitude >= 0.0025f
+                && Vector3.Dot(dir, camFwd) > 0.05f
+                && HasLineOfSight(eyePos, targetPos, losMask);
         }
 
         private static bool CheckLongRangeBones(Transform[] bones, in DetectionParams p, float maxDistSq)

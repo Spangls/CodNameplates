@@ -77,6 +77,7 @@ namespace CodNameplates
         internal static ConfigEntry<float> InnerRevealDelay;
         internal static ConfigEntry<float> FadeInDuration;
         internal static ConfigEntry<float> FadeOutDuration;
+        internal static ConfigEntry<bool> TrackBehindCoverDuringFade;
 
         // 5. Visual Style (MW 2019)
         internal static ConfigEntry<NameplateDisplayMode> DisplayMode;
@@ -206,18 +207,21 @@ namespace CodNameplates
             CoreRevealDelay = Config.Bind(SectionTimers, "Core Reveal Delay (s)", 0.2f,
                 new ConfigDescription("Seconds a target's head/chest/stomach/pelvis must stay visible in the outer cone before the nameplate appears.",
                     new AcceptableValueRange<float>(0f, 2f),
-                    new ConfigurationManagerAttributes { Order = 4 }));
+                    new ConfigurationManagerAttributes { Order = 5 }));
             InnerRevealDelay = Config.Bind(SectionTimers, "Inner Cone Reveal Delay (s)", 0.0f,
                 new ConfigDescription("Seconds any body part (including limbs) must stay visible in the inner cone before the nameplate appears.",
                     new AcceptableValueRange<float>(0f, 1f),
-                    new ConfigurationManagerAttributes { Order = 3 }));
+                    new ConfigurationManagerAttributes { Order = 4 }));
             FadeInDuration = Config.Bind(SectionTimers, "Fade In Duration (s)", 0.08f,
                 new ConfigDescription("Duration of the fade-in animation once revealed.",
                     new AcceptableValueRange<float>(0f, 0.5f),
-                    new ConfigurationManagerAttributes { Order = 2 }));
+                    new ConfigurationManagerAttributes { Order = 3 }));
             FadeOutDuration = Config.Bind(SectionTimers, "Fade Out Duration (s)", 0.75f,
-                new ConfigDescription("Duration to keep fading the nameplate at the last seen position after losing sight or leaving the cone.",
+                new ConfigDescription("Duration to fade out the nameplate after losing sight or leaving the detection cone/cylinder (keeps tracking while still in line of sight; freezes at the last seen spot behind cover).",
                     new AcceptableValueRange<float>(0f, 3f),
+                    new ConfigurationManagerAttributes { Order = 2 }));
+            TrackBehindCoverDuringFade = Config.Bind(SectionTimers, "Track Behind Cover During Fade", false,
+                new ConfigDescription("Keep updating the fading nameplate's position over the target even after they move behind cover. When off, position tracks only while still in line of sight and freezes at the last seen spot behind cover.", null,
                     new ConfigurationManagerAttributes { Order = 1 }));
 
             // 5. Visual Style (MW 2019)
